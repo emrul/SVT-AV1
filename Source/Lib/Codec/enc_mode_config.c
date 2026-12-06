@@ -388,21 +388,29 @@ static void set_me_search_params(SequenceControlSet* scs, PictureParentControlSe
 
     // Set the min and max ME search area
     if (rtc_tune) {
+        // Portal (scroll-vertical-search): the vertical reach is widened to
+        // +/-48 px (the height 96) so a desktop scroll's 22-44 px per-frame
+        // shifts are found by the full-res search. The decimated HME's SAD is
+        // too weak for thin text scrolls, so the full-res search is the sole
+        // finder, and its previous height capped the reach at +/-16 px (or
+        // +/-9 px at 1080p) - the missed shifts coded the deltas as
+        // intra-sized frames that emptied the CBR buffer into a q-max debt
+        // phase. The horizontal stays unchanged.
 #if TUNE_SHIFT_PRESETS_RTC
         if (enc_mode <= ENC_M10) {
 #else
         if (enc_mode <= ENC_M11) {
 #endif
             if (input_resolution < INPUT_SIZE_1080p_RANGE) {
-                me_ctx->me_sa.sa_min = (SearchArea){24, 16};
-                me_ctx->me_sa.sa_max = (SearchArea){32, 16};
+                me_ctx->me_sa.sa_min = (SearchArea){24, 96};
+                me_ctx->me_sa.sa_max = (SearchArea){32, 96};
             } else {
-                me_ctx->me_sa.sa_min = (SearchArea){16, 9};
-                me_ctx->me_sa.sa_max = (SearchArea){16, 9};
+                me_ctx->me_sa.sa_min = (SearchArea){16, 96};
+                me_ctx->me_sa.sa_max = (SearchArea){16, 96};
             }
         } else {
-            me_ctx->me_sa.sa_min = (SearchArea){8, 1};
-            me_ctx->me_sa.sa_max = (SearchArea){8, 1};
+            me_ctx->me_sa.sa_min = (SearchArea){8, 96};
+            me_ctx->me_sa.sa_max = (SearchArea){8, 96};
         }
     } else if (enc_mode <= ENC_MR) {
         me_ctx->me_sa.sa_min = (SearchArea){96, 96};
