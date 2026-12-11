@@ -2658,17 +2658,34 @@ static void fill_global_candidate(PictureControlSet* pcs, ModeDecisionContext* c
     cand->block_mi.num_proj_ref       = ctx->wm_sample_info[rf].num;
 }
 
-// The one candidate of a superblock the caller certified identical to its reference: GLOBALMV from the first
-// list-0 reference (zero motion for the identity global motion the caller of this requires)
+// The candidates of a superblock the caller certified identical to its reference: GLOBALMV from the first list-0
+// reference (zero motion for the identity global motion the caller of this requires) and, when the neighbours' motion
+// vector stack offers the same (zero) vector, NEARESTMV as well. Both predict exactly the reference; the mode decision
+// takes the cheaper to signal, which in a mostly static picture is NEARESTMV (the mode the neighbours already use).
 static void inject_repeat_reference_candidate(PictureControlSet* pcs, ModeDecisionContext* ctx,
                                               uint32_t* candidate_total_cnt) {
     const MvReferenceFrame rf = svt_get_ref_frame_type(REF_LIST_0, 0);
     if (!svt_aom_is_valid_unipred_ref(ctx, GLOBAL_GROUP, get_list_idx(rf), get_ref_frame_idx(rf))) {
         return; // no candidate: the zero-MV backup candidate is injected instead
     }
-    fill_global_candidate(pcs, ctx, &ctx->fast_cand_array[*candidate_total_cnt], rf);
     uint32_t cand_total_cnt = *candidate_total_cnt;
+    fill_global_candidate(pcs, ctx, &ctx->fast_cand_array[cand_total_cnt], rf);
+    const int32_t global_mv = ctx->fast_cand_array[cand_total_cnt].block_mi.mv[0].as_int;
     INC_MD_CAND_CNT(cand_total_cnt, pcs->ppcs->max_can_count);
+    if (ctx->ref_mv_stack[rf][0].this_mv.as_int == global_mv) {
+        ModeDecisionCandidate* cand       = &ctx->fast_cand_array[cand_total_cnt];
+        cand->block_mi.mode               = NEARESTMV;
+        cand->block_mi.motion_mode        = SIMPLE_TRANSLATION;
+        cand->block_mi.is_interintra_used = 0;
+        cand->block_mi.use_intrabc        = 0;
+        cand->skip_mode_allowed           = false;
+        cand->drl_index                   = 0;
+        cand->block_mi.mv[0].as_int       = global_mv;
+        cand->block_mi.ref_frame[0]       = rf;
+        cand->block_mi.ref_frame[1]       = NONE_FRAME;
+        cand->block_mi.num_proj_ref       = ctx->wm_sample_info[rf].num;
+        INC_MD_CAND_CNT(cand_total_cnt, pcs->ppcs->max_can_count);
+    }
     *candidate_total_cnt = cand_total_cnt;
 }
 
