@@ -54,6 +54,13 @@ CBR 24 Mbps, QP 8-63, lp 1 unless stated. Timings are "Mac, not K2".
   fixed_partition=1`, 21600 blocks coded (one BLOCK_64X64 each). Non-RTC presets 8 and 10: 14400 repeat superblocks,
   0 PD0 runs, same settings. No code change was needed: the existing `disallow_below_64x64` already drives it.
 
+## 7. 767a4d2 Repeat superblocks also offer NEARESTMV
+- Cause of the +20% typing bytes: stock codes 94% of static blocks as NEARESTMV skip at 0.04 bit; GLOBALMV cost 6.07 bits in
+  that context. Fix: inject NEARESTMV too when the stack gives the zero vector. Not byte-identical to before (fewer bytes).
+## 8. Base-layer repeats at the quantizer floor; 9. no distortion measurement for repeat superblocks
+- 8: lifts the base-layer exclusion when picture and reference are at min-qp. 9: bitstream unchanged, removes the variance.
+- Mac, 5 reps, SVT-encode CPU vs stock: typing -44%, blink -53%, scroll -13%, video -18%, whole -18%. Upstream: with the others.
+
 ## 3. tools: gate harness for the unchanged-blocks hint
 - What: tools/unchanged_blocks_harness (C driver + Python gates). Not in the library build.
 - Byte-identical: n/a. Upstream: ours-only (test tooling).
