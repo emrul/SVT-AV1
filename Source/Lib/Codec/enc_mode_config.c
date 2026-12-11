@@ -734,7 +734,9 @@ void svt_aom_sig_deriv_me(SequenceControlSet* scs, PictureParentControlSet* pcs,
     if (rtc_tune) {
         if (enc_mode <= ENC_M8) {
             prehme_level = 2;
-        } else if (enc_mode <= ENC_M10 || (enc_mode == ENC_M11 && !use_flat_ipp)) {
+        } else if (enc_mode <= ENC_M10 || ((enc_mode == ENC_M11 || enc_mode == ENC_M12) && !use_flat_ipp)) {
+            // M12 keeps pre-HME: without it a large vertical shift (scrolled screen content) falls outside the
+            // 8x1 search area and the picture is coded as residual instead of as a displaced copy.
             prehme_level = 4;
         } else {
             prehme_level = 0;
