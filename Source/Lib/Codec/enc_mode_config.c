@@ -293,7 +293,7 @@ static void set_me_search_params(SequenceControlSet* scs, PictureParentControlSe
     // Set the min and max ME search area
     if (rtc_tune) {
         const bool use_flat_ipp = pcs->hierarchical_levels == 0;
-        if (enc_mode <= ENC_M10 || (enc_mode == ENC_M11 && !use_flat_ipp)) {
+        if (enc_mode <= ENC_M10 || ((enc_mode == ENC_M11 || enc_mode == ENC_M12) && !use_flat_ipp)) {
             if (input_resolution < INPUT_SIZE_1080p_RANGE) {
                 me_ctx->me_sa.sa_min = (SearchArea){24, 16};
                 me_ctx->me_sa.sa_max = (SearchArea){32, 16};
