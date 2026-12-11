@@ -181,7 +181,7 @@ static int drain(EbComponentType* h, FILE* out, FILE* sizes, int* frames, int bl
 }
 
 int main(int argc, char** argv) {
-    int         w = 1920, h = 1080, n = 60, tbr = 24000, crf_like = 0, maxskip = 0, lp = 1, dropped = 0;
+    int         w = 1920, h = 1080, n = 60, tbr = 24000, crf_like = 0, maxskip = 0, lp = 1, dropped = 0, preset = 11, rtc = 1;
     const char *scene = "still", *mode = "nomap", *outp = "out.obu", *sizesp = "sizes.txt", *srcp = NULL;
     for (int i = 1; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "-w")) w = atoi(argv[i + 1]);
@@ -196,6 +196,8 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "-qp")) crf_like = atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "-maxskip")) maxskip = atoi(argv[i + 1]); // rate-control frame skipping
         else if (!strcmp(argv[i], "-lp")) lp = atoi(argv[i + 1]); // level of parallelism
+        else if (!strcmp(argv[i], "-preset")) preset = atoi(argv[i + 1]);
+        else if (!strcmp(argv[i], "-rtc")) rtc = atoi(argv[i + 1]);
         else { fprintf(stderr, "bad arg %s\n", argv[i]); return 2; }
     }
     (void)crf_like;
@@ -207,8 +209,8 @@ int main(int argc, char** argv) {
     if (svt_av1_enc_init_handle(&handle, &cfg) != EB_ErrorNone) return 1;
     cfg.source_width          = w;
     cfg.source_height         = h;
-    cfg.enc_mode              = 11;
-    cfg.rtc                   = 1;
+    cfg.enc_mode              = preset;
+    cfg.rtc                   = rtc;
     cfg.pred_structure        = LOW_DELAY;
     cfg.rate_control_mode     = SVT_AV1_RC_MODE_CBR;
     cfg.target_bit_rate       = tbr * 1000;
