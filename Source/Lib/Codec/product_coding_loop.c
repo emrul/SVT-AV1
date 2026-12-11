@@ -1044,7 +1044,11 @@ static void fast_loop_core_light_pd1(ModeDecisionCandidateBuffer* cand_bf, Pictu
     ctx->uv_intra_comp_only  = false;
     cand_bf->valid_luma_pred = !(is_inter_mode(bmi->mode) && bmi->ref_frame[1] <= INTRA_FRAME &&
                                  !((bmi->mv[0].x | bmi->mv[0].y) & 7) && pcs->ppcs->is_not_scaled);
-    if (cand_bf->valid_luma_pred) {
+    if (ctx->repeats_reference_sb) {
+        // The block is the reference's and both candidates predict exactly that: there is nothing to rank, so the
+        // distortion is not measured (the rate alone separates the candidates)
+        var = sse = 0;
+    } else if (cand_bf->valid_luma_pred) {
         product_prediction_fun_table_light_pd1[is_inter_mode(cand->block_mi.mode)](0, ctx, pcs, cand_bf);
         var = fn_ptr->vf(pred->y_buffer, pred->y_stride, src_y, input_pic->y_stride, &sse);
     } else if (!get_pd0_fullpel_var(ctx, bmi->ref_frame[0], bmi->mv[0], &var, &sse)) {
