@@ -111,7 +111,25 @@ typedef struct EbBufferHeaderType {
     double cb_ssim;
 
     struct SvtMetadataArray* metadata;
+
+    /*!< Optional hint, input pictures only: the 16x16 luma blocks of this picture that are bit-identical (with
+     * their chroma) to the same blocks of the picture passed to the previous svt_av1_enc_send_picture() call.
+     * One byte per block in raster order, ceil(width / 16) bytes per row, ceil(height / 16) rows, non-zero =
+     * identical. NULL means "unknown" and the picture is handled exactly as without this field. The array is
+     * read only during the call. The hint is honoured only when the caller's header carries it, that is when
+     * `size` is at least offsetof(EbBufferHeaderType, unchanged_blocks_flags) + sizeof(uint32_t); a caller
+     * built against an older header therefore behaves as before. A block marked identical that is not makes
+     * the encoder's input differ from the picture sent, so the hint must be truthful. */
+    const uint8_t* unchanged_blocks;
+    /*!< EB_UNCHANGED_BLOCKS_* bits. Only read when unchanged_blocks is non-NULL. */
+    uint32_t unchanged_blocks_flags;
 } EbBufferHeaderType;
+
+/*!< unchanged_blocks_flags: the caller also allows the encoder to code a 64x64 superblock whose 16x16 blocks are
+ * all marked identical as a repeat of its reference picture, rather than analysing it. Only honoured for
+ * low-delay real-time encodes; the reference actually used may be several pictures back, and the encoder
+ * only does this where every block has been marked identical in every picture since that reference. */
+#define EB_UNCHANGED_BLOCKS_ALLOW_REPEAT_CODING (1u << 0)
 
 typedef struct EbComponentType {
     uint32_t size;

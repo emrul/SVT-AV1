@@ -1300,6 +1300,17 @@ EbErrorType svt_aom_resource_coordination_kernel_iter(void* context) {
         update_frame_event(pcs, context_ptr->picture_number);
         pcs->is_not_scaled = (scs->static_config.superres_mode == SUPERRES_NONE) &&
             scs->static_config.resize_mode == RESIZE_NONE;
+        // The caller's unchanged-blocks hint belongs to the input picture, not to its overlay copy
+        pcs->unchanged_valid = false;
+        if (loop_index == 0 && input_cmd_obj->unchanged_valid && input_cmd_obj->unchanged_runs_cap <= pcs->unchanged_runs_cap) {
+            pcs->unchanged_blocks_w = input_cmd_obj->unchanged_blocks_w;
+            pcs->unchanged_blocks_h = input_cmd_obj->unchanged_blocks_h;
+            memcpy(pcs->unchanged_runs,
+                   input_cmd_obj->unchanged_runs,
+                   (size_t)pcs->unchanged_blocks_w * pcs->unchanged_blocks_h);
+            pcs->unchanged_allow_repeat = input_cmd_obj->unchanged_allow_repeat;
+            pcs->unchanged_valid        = true;
+        }
         if (loop_index == 1) {
             // Get a new input picture for overlay.
             EbObjectWrapper* input_pic_wrapper_ptr;

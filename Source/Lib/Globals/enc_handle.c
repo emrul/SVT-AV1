@@ -989,6 +989,7 @@ static void svt_enc_handle_dctor(EbPtr p) {
     EB_DELETE(enc_handle_ptr->reference_picture_pool_ptr);
     EB_DELETE(enc_handle_ptr->input_cmd_resource_ptr);
     EB_DELETE(enc_handle_ptr->input_y8b_buffer_resource_ptr);
+    svt_aom_ub_free(&enc_handle_ptr->unchanged_blocks);
 
     //all y_buffer have been redirected to y8b location that just got released.
     //to prevent releasing twice, we need to reset the buffer back to NULL
@@ -1079,10 +1080,18 @@ void svt_output_buffer_header_destroyer(EbPtr p);
 EbErrorType svt_input_y8b_creator(EbPtr* object_dbl_ptr, EbPtr object_init_data_ptr);
 void        svt_input_y8b_destroyer(EbPtr p);
 
-static EbErrorType in_cmd_ctor(InputCommand* context_ptr, EbPtr object_init_data_ptr) {
-    (void)context_ptr;
-    (void)object_init_data_ptr;
+static void in_cmd_dctor(EbPtr p) {
+    InputCommand* obj = (InputCommand*)p;
+    EB_FREE_ARRAY(obj->unchanged_runs);
+}
 
+static EbErrorType in_cmd_ctor(InputCommand* context_ptr, EbPtr object_init_data_ptr) {
+    const SequenceControlSet* scs = (const SequenceControlSet*)object_init_data_ptr;
+    context_ptr->dctor            = in_cmd_dctor;
+    // one run length per 16x16 block of the largest picture the session can carry
+    context_ptr->unchanged_runs_cap = ((scs->max_input_luma_width + UB_BLOCK_SIZE - 1) / UB_BLOCK_SIZE) *
+        ((scs->max_input_luma_height + UB_BLOCK_SIZE - 1) / UB_BLOCK_SIZE);
+    EB_CALLOC_ARRAY(context_ptr->unchanged_runs, context_ptr->unchanged_runs_cap);
     return EB_ErrorNone;
 }
 
@@ -5305,8 +5314,36 @@ static EbErrorType downsample_copy_frame_buffer(SequenceControlSet* scs, uint8_t
 from the sample application to the library buffers
 */
 
+// Copy only the blocks `mask` selects of a plane. `mask` has one byte per 16x16 luma block; `bs` is the block size
+// in this plane's samples and `bw` x `bh` the block grid. Neighbouring selected blocks go in one call.
+static void copy_plane_blocks(const uint8_t* src, uint32_t src_stride, uint8_t* dst, uint32_t dst_stride,
+                              uint32_t plane_w, uint32_t plane_h, uint32_t bs, uint32_t bw, uint32_t bh,
+                              const uint8_t* mask) {
+    for (uint32_t by = 0; by < bh; by++) {
+        const uint32_t y0 = by * bs;
+        const uint32_t y1 = MIN((by + 1) * bs, plane_h);
+        for (uint32_t bx = 0; bx < bw;) {
+            if (!mask[by * bw + bx]) {
+                bx++;
+                continue;
+            }
+            const uint32_t first = bx;
+            while (bx < bw && mask[by * bw + bx]) {
+                bx++;
+            }
+            const uint32_t x0 = first * bs;
+            const uint32_t x1 = MIN(bx * bs, plane_w);
+            // Row by row: the SIMD copy kernels assume heights that blocks clipped by the picture edge do not have
+            for (uint32_t y = y0; y < y1; y++) {
+                memcpy(dst + (size_t)y * dst_stride + x0, src + (size_t)y * src_stride + x0, x1 - x0);
+            }
+        }
+    }
+}
+
 static EbErrorType copy_frame_buffer(SequenceControlSet* scs, uint8_t* destination, uint8_t* destination_y8b,
-                                     uint8_t* source, int pass) {
+                                     uint8_t* source, int pass, const UbPicture* ub_pic,
+                                     const uint8_t* const ub_mask[2]) {
     EbErrorType return_error = EB_ErrorNone;
 
     EbPictureBufferDesc* input_pic             = (EbPictureBufferDesc*)destination;
@@ -5323,16 +5360,60 @@ static EbErrorType copy_frame_buffer(SequenceControlSet* scs, uint8_t* destinati
     const uint32_t chroma_height = (luma_height + subsampling_y) >> subsampling_y;
 
     if (SVT_EFFECTIVE_BIT_DEPTH(scs->static_config.encoder_bit_depth) == EB_EIGHT_BIT) {
-        svt_av1_copy_wxh_8bit(input_ptr->luma,
+        if (ub_mask[0]) {
+            copy_plane_blocks(input_ptr->luma,
                               input_ptr->y_stride,
                               y8b_input_picture_ptr->y_buffer,
                               input_pic->y_stride,
+                              luma_width,
                               luma_height,
-                              luma_width);
-        svt_av1_copy_wxh_8bit(
-            input_ptr->cb, input_ptr->cb_stride, input_pic->u_buffer, input_pic->u_stride, chroma_height, chroma_width);
-        svt_av1_copy_wxh_8bit(
-            input_ptr->cr, input_ptr->cr_stride, input_pic->v_buffer, input_pic->v_stride, chroma_height, chroma_width);
+                              UB_BLOCK_SIZE,
+                              ub_pic->blocks_w,
+                              ub_pic->blocks_h,
+                              ub_mask[0]);
+        } else {
+            svt_av1_copy_wxh_8bit(input_ptr->luma,
+                                  input_ptr->y_stride,
+                                  y8b_input_picture_ptr->y_buffer,
+                                  input_pic->y_stride,
+                                  luma_height,
+                                  luma_width);
+        }
+        if (ub_mask[1]) {
+            copy_plane_blocks(input_ptr->cb,
+                              input_ptr->cb_stride,
+                              input_pic->u_buffer,
+                              input_pic->u_stride,
+                              chroma_width,
+                              chroma_height,
+                              UB_BLOCK_SIZE / 2,
+                              ub_pic->blocks_w,
+                              ub_pic->blocks_h,
+                              ub_mask[1]);
+            copy_plane_blocks(input_ptr->cr,
+                              input_ptr->cr_stride,
+                              input_pic->v_buffer,
+                              input_pic->v_stride,
+                              chroma_width,
+                              chroma_height,
+                              UB_BLOCK_SIZE / 2,
+                              ub_pic->blocks_w,
+                              ub_pic->blocks_h,
+                              ub_mask[1]);
+        } else {
+            svt_av1_copy_wxh_8bit(input_ptr->cb,
+                                  input_ptr->cb_stride,
+                                  input_pic->u_buffer,
+                                  input_pic->u_stride,
+                                  chroma_height,
+                                  chroma_width);
+            svt_av1_copy_wxh_8bit(input_ptr->cr,
+                                  input_ptr->cr_stride,
+                                  input_pic->v_buffer,
+                                  input_pic->v_stride,
+                                  chroma_height,
+                                  chroma_width);
+        }
     } else { // 10bit packed
         uint32_t comp_stride_y = input_pic->y_stride / 4;
 
@@ -5520,7 +5601,8 @@ static void memset_input_buffer(SequenceControlSet* scs, EbBufferHeaderType* dst
 from the sample application to the library buffers
 */
 static void copy_input_buffer(SequenceControlSet* scs, EbBufferHeaderType* dst, EbBufferHeaderType* dst_y8b,
-                              EbBufferHeaderType* src, int pass) {
+                              EbBufferHeaderType* src, int pass, const UbPicture* ub_pic,
+                              const uint8_t* const ub_mask[2]) {
     // Copy the higher level structure
     dst->n_alloc_len  = src->n_alloc_len;
     dst->n_filled_len = src->n_filled_len;
@@ -5539,7 +5621,7 @@ static void copy_input_buffer(SequenceControlSet* scs, EbBufferHeaderType* dst, 
         // Bypass copy for the unecessary picture in IPPP pass
         // Copy the picture buffer
         if (src->p_buffer != NULL) {
-            copy_frame_buffer(scs, dst->p_buffer, dst_y8b->p_buffer, src->p_buffer, pass);
+            copy_frame_buffer(scs, dst->p_buffer, dst_y8b->p_buffer, src->p_buffer, pass, ub_pic, ub_mask);
             // Copy the metadata array
             if (svt_aom_copy_metadata_buffer(dst, src->metadata) != EB_ErrorNone) {
                 dst->metadata = NULL;
@@ -5815,6 +5897,7 @@ EB_API EbErrorType svt_av1_enc_send_picture(EbComponentType* svt_enc_component, 
     // if resolution has changed, and the y8b_wrapper settings do not match scs settings, update y8b_wrapper settings
     if (buffer_update_needed((EbBufferHeaderType*)y8b_wrapper->object_ptr, scs)) {
         svt_input_y8b_update((EbBufferHeaderType*)y8b_wrapper->object_ptr, scs);
+        svt_aom_ub_invalidate(&enc_handle_ptr->unchanged_blocks, y8b_wrapper->object_ptr);
     }
     //set live count to 1 to be decremented at the end of the encode in RC
     svt_object_inc_live_count(y8b_wrapper, 1);
@@ -5828,6 +5911,7 @@ EB_API EbErrorType svt_av1_enc_send_picture(EbComponentType* svt_enc_component, 
     // if resolution has changed, and the input_buffer settings do not match scs settings, update input_buffer settings
     if (buffer_update_needed((EbBufferHeaderType*)eb_wrapper_ptr->object_ptr, scs)) {
         svt_input_buffer_header_update((EbBufferHeaderType*)eb_wrapper_ptr->object_ptr, scs, true);
+        svt_aom_ub_invalidate(&enc_handle_ptr->unchanged_blocks, eb_wrapper_ptr->object_ptr);
     }
 
     //set live count to 1 to be decremented at the end of the encode in RC, and released
@@ -5852,14 +5936,33 @@ EB_API EbErrorType svt_av1_enc_send_picture(EbComponentType* svt_enc_component, 
     const size_t chroma_height = (luma_height + subsampling_y) >> subsampling_y;
     const size_t read_size     = (luma_width * luma_height + 2 * chroma_width * chroma_height) << is_16bit_input;
 
+    // The caller's unchanged-blocks hint limits the copy to the blocks that changed. Anything the hint was not
+    // written for gets the whole copy: other bit depths and chroma formats, a first-pass downsample, and
+    // sessions other than single-pass low delay (the others may rewrite their input in place).
+    UbPicture            ub_pic = {0};
+    const uint8_t*       ub_mask[2] = {NULL, NULL};
+    const void*          ub_key[2]  = {lib_y8b_hdr, lib_reg_hdr};
+    UnchangedBlocksState* ub        = &enc_handle_ptr->unchanged_blocks;
+    const bool            ub_ok     = app_hdr->p_buffer != NULL && !is_16bit_input &&
+        config->encoder_color_format == EB_YUV420 && !scs->first_pass_downsample &&
+        config->pred_structure == LOW_DELAY && config->pass == ENC_SINGLE_PASS &&
+        config->film_grain_denoise_strength == 0 && config->resize_mode == RESIZE_NONE &&
+        config->superres_mode == SUPERRES_NONE;
+    const bool            ub_real   = app_hdr->p_buffer != NULL; // an EOS without a picture changes nothing
+    if (ub_ok) {
+        svt_aom_ub_get_picture(app_hdr, (uint32_t)luma_width, (uint32_t)luma_height, &ub_pic);
+    }
+
     if (app_hdr->p_buffer != NULL && read_size > app_hdr->n_filled_len) {
         // memset the library input buffer(s) if the API input buffer is not large enough
         // this operation is necessary to avoid a potential crash when processing an invalid input
         // the library will still process the current input and then exit
         memset_input_buffer(scs, lib_reg_hdr, lib_y8b_hdr, app_hdr, 0);
         enc_handle_ptr->is_prev_valid = false;
+        memset(&ub_pic, 0, sizeof(ub_pic));
     } else {
-        copy_input_buffer(scs, lib_reg_hdr, lib_y8b_hdr, app_hdr, 0);
+        svt_aom_ub_plan_copy(ub, &ub_pic, ub_key, ub_mask);
+        copy_input_buffer(scs, lib_reg_hdr, lib_y8b_hdr, app_hdr, 0, &ub_pic, ub_mask);
     }
 
     //Take a new App-RessCoord command
@@ -5878,6 +5981,14 @@ EB_API EbErrorType svt_av1_enc_send_picture(EbComponentType* svt_enc_component, 
     input_cmd_obj->eb_input_wrapper_ptr = eb_wrapper_ptr;
     input_cmd_obj->y8b_wrapper          = y8b_wrapper;
     input_cmd_obj->skip_frame           = skip_frame;
+    if (ub_real) {
+        svt_aom_ub_commit(ub, &ub_pic, ub_key, skip_frame);
+    }
+    input_cmd_obj->unchanged_valid        = !skip_frame && ub_pic.map &&
+        svt_aom_ub_copy_runs(ub, &ub_pic, input_cmd_obj->unchanged_runs, input_cmd_obj->unchanged_runs_cap);
+    input_cmd_obj->unchanged_blocks_w     = ub_pic.blocks_w;
+    input_cmd_obj->unchanged_blocks_h     = ub_pic.blocks_h;
+    input_cmd_obj->unchanged_allow_repeat = ub_pic.allow_repeat;
     // Only now is EOS actually in the pipeline; recording it earlier would make
     // deinit drain for a packet that was never going to be produced.
     enc_handle_ptr->eos_received += p_buffer->flags & EB_BUFFERFLAG_EOS;

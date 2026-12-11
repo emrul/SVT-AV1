@@ -1120,6 +1120,7 @@ static void picture_parent_control_set_dctor(EbPtr ptr) {
     if (obj->is_chroma_downsampled_picture_ptr_owner) {
         EB_DELETE(obj->chroma_downsampled_pic);
     }
+    EB_FREE_ARRAY(obj->unchanged_runs);
 
     if (obj->variance) {
         EB_FREE_2D(obj->variance);
@@ -1231,6 +1232,10 @@ static EbErrorType picture_parent_control_set_ctor(PictureParentControlSet* obje
     object_ptr->enhanced_pic            = NULL;
     object_ptr->enhanced_downscaled_pic = NULL;
     object_ptr->enhanced_unscaled_pic   = NULL;
+
+    object_ptr->unchanged_runs_cap = DIVIDE_AND_CEIL(init_data_ptr->picture_width, 16) *
+        DIVIDE_AND_CEIL(init_data_ptr->picture_height, 16);
+    EB_CALLOC_ARRAY(object_ptr->unchanged_runs, object_ptr->unchanged_runs_cap);
 
     if (init_data_ptr->color_format >= EB_YUV422) {
         EbPictureBufferDescInitData input_pic_buf_desc_init_data;

@@ -1109,6 +1109,13 @@ typedef struct PictureParentControlSet {
     uint8_t            tpl_valid_pic[MAX_TPL_EXT_GROUP_SIZE];
     uint8_t            used_tpl_frame_num;
     uint8_t            is_not_scaled;
+    // The caller's unchanged-blocks hint for this picture (see unchanged_blocks.h): per 16x16 block, the number
+    // of consecutive pictures, ending with this one, in which the caller marked it identical to its predecessor.
+    uint8_t*           unchanged_runs;
+    uint32_t           unchanged_runs_cap;
+    uint32_t           unchanged_blocks_w, unchanged_blocks_h;
+    bool               unchanged_valid; // unchanged_runs describes this picture
+    bool               unchanged_allow_repeat; // the caller allows unchanged superblocks to be coded as a repeat
     TfControls         tf_ctrls;
     GmControls         gm_ctrls;
     GM_LEVEL           gm_downsample_level;

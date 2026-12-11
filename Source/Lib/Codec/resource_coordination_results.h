@@ -24,6 +24,12 @@ typedef struct InputCommand {
     EbObjectWrapper* eb_input_wrapper_ptr;
     EbObjectWrapper* y8b_wrapper;
     bool             skip_frame;
+    // Run lengths of the caller's unchanged-blocks hint for this picture (see unchanged_blocks.h); owned
+    uint8_t* unchanged_runs;
+    uint32_t unchanged_runs_cap;
+    uint32_t unchanged_blocks_w, unchanged_blocks_h;
+    bool     unchanged_valid; // unchanged_runs describes this picture
+    bool     unchanged_allow_repeat; // caller allows coding unchanged superblocks as a repeat
 } InputCommand;
 
 /**************************************

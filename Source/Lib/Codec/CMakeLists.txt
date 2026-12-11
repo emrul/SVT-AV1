@@ -294,6 +294,8 @@ set(all_files
         temporal_filtering.h
         transforms.c
         transforms.h
+        unchanged_blocks.c
+        unchanged_blocks.h
         utility.c
         utility.h
         vector.c
