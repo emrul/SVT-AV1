@@ -1,0 +1,68 @@
+diff --git a/Source/Lib/Codec/enc_dec_process.c b/Source/Lib/Codec/enc_dec_process.c
+index 7bf2034..1a470d9 100644
+--- a/Source/Lib/Codec/enc_dec_process.c
++++ b/Source/Lib/Codec/enc_dec_process.c
+@@ -11,6 +11,7 @@
+ */
+ 
+ #include <stdlib.h>
++#include <stdio.h>
+ 
+ #include "svt_psnr.h"
+ 
+@@ -2946,6 +2947,7 @@ EbErrorType svt_aom_mode_decision_kernel_iter(void* context) {
+                     // signals set once per SB (i.e. not per PD)
+                     svt_aom_sig_deriv_enc_dec_common(scs, pcs, ed_ctx->md_ctx);
+                     md_ctx->repeats_reference_sb = sb_repeats_reference(scs, pcs, md_ctx);
++                    /*UBDBG*/ if (getenv("UBDBG")) { fprintf(stderr, "UBDBG pic=%llu tl=%d sb=%u A=%d B=%d lpd1=%d q=%d base=%d d=%d\n", (unsigned long long)pcs->picture_number, pcs->temporal_layer_index, (unsigned)sb_index, svt_aom_area_repeats_reference(pcs->ppcs, md_ctx->sb_origin_x, md_ctx->sb_origin_y, 64, 64), md_ctx->repeats_reference_sb, md_ctx->lpd1_ctrls.pd1_level, sb_ptr->qindex, pcs->ppcs->frm_hdr.quantization_params.base_q_idx, (int)(pcs->picture_number - pcs->ppcs->ref_pic_poc_array[0][0])); }
+                     if (md_ctx->repeats_reference_sb) {
+                         // one 64x64 block: no depth search, so no PD0 either
+                         md_ctx->depth_removal_ctrls.enabled              = 1;
+@@ -2991,6 +2993,7 @@ EbErrorType svt_aom_mode_decision_kernel_iter(void* context) {
+                         // Input : mdc_blk_ptr built @ mdc process (up to 4421)
+                         // Output: md_blk_arr_nsq reduced set of block(s)
+                         ed_ctx->md_ctx->pd_pass = PD_PASS_0;
++                        /*UBDBG*/ if (md_ctx->repeats_reference_sb && getenv("UBDBG")) fprintf(stderr, "UBPD0RAN\n");
+                         // PD0 doesn't have a fixed partition structure, as the main purpose of PD0
+                         // is to determine a prediction for the final prediction structure
+                         md_ctx->fixed_partition = false;
+@@ -3073,6 +3076,7 @@ EbErrorType svt_aom_mode_decision_kernel_iter(void* context) {
+                     // If there is only one depth and no NSQ search at PD1, then the partition structure
+                     // is fixed.
+                     md_ctx->fixed_partition = md_ctx->pred_depth_only && md_ctx->md_disallow_nsq_search;
++                    /*UBDBG*/ if (md_ctx->repeats_reference_sb && getenv("UBDBG")) fprintf(stderr, "UBSB skip_pd0=%d pred_depth_only=%d nsq_disallowed=%d fixed=%d lpd1=%d pd0_lvl=%d\n", skip_pd_pass_0, md_ctx->pred_depth_only, md_ctx->md_disallow_nsq_search, md_ctx->fixed_partition, md_ctx->lpd1_ctrls.pd1_level, md_ctx->pd0_ctrls.pd0_level);
+ 
+                     set_blocks_to_be_tested(scs,
+                                             pcs,
+diff --git a/Source/Lib/Codec/motion_estimation.c b/Source/Lib/Codec/motion_estimation.c
+index f395c68..8e4cd54 100644
+--- a/Source/Lib/Codec/motion_estimation.c
++++ b/Source/Lib/Codec/motion_estimation.c
+@@ -3006,6 +3006,7 @@ EbErrorType svt_aom_motion_estimation_b64(
+     // The list0/ref0 zero-MV SAD is used by both the static-block bypass and the HME zz SAD init.
+     const bool repeats_ref = me_ctx->me_type != ME_MCTF &&
+         svt_aom_area_repeats_reference(pcs, b64_origin_x, b64_origin_y, me_ctx->b64_width, me_ctx->b64_height);
++    /*UBDBG*/ if (repeats_ref && getenv("UBDBG")) fprintf(stderr, "UBME pic=%llu x=%u y=%u w=%u h=%u\n", (unsigned long long)pcs->picture_number, b64_origin_x, b64_origin_y, me_ctx->b64_width, me_ctx->b64_height);
+     const uint32_t l0r0_zz_sad = !repeats_ref &&
+             (me_ctx->me_static_b64_th || me_ctx->me_early_exit_th || me_ctx->me_safe_limit_zz_th)
+         ? get_zz_sad(me_ctx->me_ds_ref_array[0][0].picture_ptr,
+diff --git a/Source/Lib/Codec/product_coding_loop.c b/Source/Lib/Codec/product_coding_loop.c
+index 84d15dc..b8b98c1 100644
+--- a/Source/Lib/Codec/product_coding_loop.c
++++ b/Source/Lib/Codec/product_coding_loop.c
+@@ -11,6 +11,7 @@
+ */
+ 
+ #include <stdlib.h>
++#include <stdio.h>
+ #include <stdbool.h>
+ 
+ #include "definitions.h"
+@@ -9235,6 +9236,7 @@ static void md_encode_block_light_pd1(PictureControlSet* pcs, ModeDecisionContex
+     //mvp array is not constructed in LPD1. reset to zero.
+     memset(ctx->mvp_count, 0, sizeof(ctx->mvp_count));
+     // Read and (if needed) perform 1/8 Pel ME MVs refinement
++    /*UBDBG*/ if (ctx->repeats_reference_sb && getenv("UBDBG")) fprintf(stderr, "UBBLK bsize=%d\n", (int)ctx->blk_geom->bsize);
+     if (pcs->slice_type != I_SLICE && !ctx->repeats_reference_sb) {
+         read_refine_me_mvs_light_pd1(pcs, input_pic, ctx);
+     }

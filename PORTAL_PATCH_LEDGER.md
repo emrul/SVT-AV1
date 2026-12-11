@@ -27,6 +27,33 @@ CBR 24 Mbps, QP 8-63, lp 1 unless stated. Timings are "Mac, not K2".
 - Upstream: candidate in principle, but it adds a new SB-level forced-skip contract (hint must be truthful) that
   upstream may not want; the copy part (1) stands alone. Decision belongs to the owner.
 
+## 4. 170145e Edge superblocks take the motion-estimation bypass; only complete ones are forced to skip
+- What: the predicate is split. `svt_aom_area_repeats_reference(x, y, w, h)` is evaluated over the picture-clipped
+  ME block and gates the ME bypass; `svt_aom_b64_is_complete()` gates only the mode-decision forced skip.
+- Why: edge superblocks (the 17th row at 1080p, 1350 per 45 pictures) should not run HME and integer ME.
+- Byte-identical: output is identical to before on every gate scene. Measured: no change in bytes or Mac time,
+  because in RTC an identical block's zero-MV SAD is already under `me_static_b64_th`, so the stock bypass was already
+  taken for edge superblocks of static content. The change matters when the SAD would not be small (noise in the
+  reference is not possible here, since ME uses source pictures) and in modes without the threshold (commit 5).
+- Gate: 1350 edge superblocks bypassed on a still 1080p run; 0 reference mismatches; also with dropped frames.
+- Upstream: candidate with 1.
+
+## 5. 567649c The unchanged-blocks ME bypass no longer depends on me_static_b64_th
+- What: `me_static_b64_bypass` takes the bypass for a certified block even where `me_static_b64_th == 0` (every
+  mode but RTC). The MD forced skip keeps its light-PD1 conditions.
+- Why: the API should mean the same thing in any mode.
+- Byte-identical: no hint / all-changed / truthful without the flag: yes (non-RTC presets 8 and 10, 12/12). With the
+  flag, bytes equal those of commit 4 on these scenes (zero-MV is what ME found anyway).
+- Local: non-RTC preset 8 still, 60 frames, Mac, not K2: 842 ms vs 870 ms (without) vs 1011 ms (stock).
+- Upstream: candidate with 1.
+
+## 6. PD0 and NSQ search on forced-skip superblocks: proved, not inferred
+- `tools/unchanged_blocks_harness/debug_counters.patch` (not applied, `git apply`, env `UBDBG=1`) counts PD0
+  executions, depth/NSQ settings and coded blocks on repeat superblocks. 1080p still, 60 frames: 21600 repeat
+  superblocks, 0 PD0 runs, every one `skip_pd_pass_0=1 pred_depth_only=1 md_disallow_nsq_search=1
+  fixed_partition=1`, 21600 blocks coded (one BLOCK_64X64 each). Non-RTC presets 8 and 10: 14400 repeat superblocks,
+  0 PD0 runs, same settings. No code change was needed: the existing `disallow_below_64x64` already drives it.
+
 ## 3. tools: gate harness for the unchanged-blocks hint
 - What: tools/unchanged_blocks_harness (C driver + Python gates). Not in the library build.
 - Byte-identical: n/a. Upstream: ours-only (test tooling).
