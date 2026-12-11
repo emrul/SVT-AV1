@@ -2217,7 +2217,8 @@ static bool sb_repeats_reference(SequenceControlSet* scs, PictureControlSet* pcs
         return false;
     }
     const PictureParentControlSet* ppcs = pcs->ppcs;
-    return svt_aom_b64_repeats_reference(ppcs, md_ctx->sb_origin_x, md_ctx->sb_origin_y) &&
+    return svt_aom_b64_is_complete(ppcs, md_ctx->sb_origin_x, md_ctx->sb_origin_y) &&
+        svt_aom_area_repeats_reference(ppcs, md_ctx->sb_origin_x, md_ctx->sb_origin_y, 64, 64) &&
         md_ctx->lpd1_ctrls.pd1_level > REGULAR_PD1 && scs->super_block_size == 64 && md_ctx->max_block_size == 64 &&
         md_ctx->disallow_4x4 && scs->static_config.encoder_bit_depth == EB_EIGHT_BIT &&
         !SVT_EFFECTIVE_HBD_MD(md_ctx->hbd_md) && ppcs->frm_hdr.frame_type == INTER_FRAME &&

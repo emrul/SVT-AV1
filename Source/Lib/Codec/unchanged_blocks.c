@@ -181,15 +181,23 @@ bool svt_aom_ub_copy_runs(const UnchangedBlocksState* st, const UbPicture* pic, 
     return true;
 }
 
-bool svt_aom_b64_repeats_reference(const PictureParentControlSet* ppcs, uint32_t org_x, uint32_t org_y) {
+bool svt_aom_b64_is_complete(const PictureParentControlSet* ppcs, uint32_t org_x, uint32_t org_y) {
+    return org_x + 64 <= ppcs->unchanged_width && org_y + 64 <= ppcs->unchanged_height;
+}
+
+bool svt_aom_area_repeats_reference(const PictureParentControlSet* ppcs, uint32_t org_x, uint32_t org_y,
+                                    uint32_t width, uint32_t height) {
     if (!ppcs->unchanged_valid || !ppcs->unchanged_allow_repeat || !ppcs->is_not_scaled ||
         ppcs->slice_type == I_SLICE || ppcs->ref_list0_count_try == 0 || ppcs->temporal_layer_index == 0) {
         return false;
     }
-    // Only complete superblocks: the format has no 64x64 block for one the picture edge cuts
-    if (org_x + 64 > ppcs->unchanged_width || org_y + 64 > ppcs->unchanged_height) {
+    // The part of the area inside the picture the hint describes (the motion-estimation block of an edge
+    // superblock is cut by the picture, and may reach into the alignment padding)
+    if (org_x >= ppcs->unchanged_width || org_y >= ppcs->unchanged_height || width == 0 || height == 0) {
         return false;
     }
+    const uint32_t x1 = AOMMIN(org_x + width, ppcs->unchanged_width);
+    const uint32_t y1 = AOMMIN(org_y + height, ppcs->unchanged_height);
     // How many pictures back the reference is. The caller's hint says "same as the picture before", so a block
     // may repeat the reference only if it was marked unchanged in each of the pictures in between.
     const uint64_t ref_poc = ppcs->ref_pic_poc_array[REF_LIST_0][0];
@@ -198,11 +206,12 @@ bool svt_aom_b64_repeats_reference(const PictureParentControlSet* ppcs, uint32_t
     }
     const uint32_t dist = (uint32_t)(ppcs->picture_number - ref_poc);
     const uint32_t bx0 = org_x / UB_BLOCK_SIZE, by0 = org_y / UB_BLOCK_SIZE;
-    if (bx0 + 4 > ppcs->unchanged_blocks_w || by0 + 4 > ppcs->unchanged_blocks_h) {
+    const uint32_t bx1 = (x1 + UB_BLOCK_SIZE - 1) / UB_BLOCK_SIZE, by1 = (y1 + UB_BLOCK_SIZE - 1) / UB_BLOCK_SIZE;
+    if (bx1 > ppcs->unchanged_blocks_w || by1 > ppcs->unchanged_blocks_h) {
         return false;
     }
-    for (uint32_t by = by0; by < by0 + 4; by++) {
-        for (uint32_t bx = bx0; bx < bx0 + 4; bx++) {
+    for (uint32_t by = by0; by < by1; by++) {
+        for (uint32_t bx = bx0; bx < bx1; bx++) {
             if (ppcs->unchanged_runs[by * ppcs->unchanged_blocks_w + bx] < dist) {
                 return false;
             }

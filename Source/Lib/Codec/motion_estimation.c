@@ -2916,7 +2916,7 @@ static INLINE void init_me_hme_data(MeContext* me_ctx) {
 // below me_ctx->me_static_b64_th, populate the minimal set of outputs that
 // downstream consumers (construct_me_candidate_array*, compute_distortion)
 // need and return true so the caller can skip init/HME/integer ME.
-// `repeats_ref`: the caller has certified the block identical to list0/ref0 (see svt_aom_b64_repeats_reference()),
+// `repeats_ref`: the caller has certified the block identical to list0/ref0 (see svt_aom_area_repeats_reference()),
 // so the bypass is taken whatever the SAD, which is then not measured and is zero.
 static bool me_static_b64_bypass(MeContext* me_ctx, uint32_t l0r0_raw, bool repeats_ref) {
     if (!me_ctx->me_static_b64_th) {
@@ -3004,7 +3004,7 @@ EbErrorType svt_aom_motion_estimation_b64(
     init_me_hme_data(me_ctx);
     // The list0/ref0 zero-MV SAD is used by both the static-block bypass and the HME zz SAD init.
     const bool repeats_ref = me_ctx->me_type != ME_MCTF && me_ctx->me_static_b64_th &&
-        svt_aom_b64_repeats_reference(pcs, b64_origin_x, b64_origin_y);
+        svt_aom_area_repeats_reference(pcs, b64_origin_x, b64_origin_y, me_ctx->b64_width, me_ctx->b64_height);
     const uint32_t l0r0_zz_sad = !repeats_ref &&
             (me_ctx->me_static_b64_th || me_ctx->me_early_exit_th || me_ctx->me_safe_limit_zz_th)
         ? get_zz_sad(me_ctx->me_ds_ref_array[0][0].picture_ptr,
