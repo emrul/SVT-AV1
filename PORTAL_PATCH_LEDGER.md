@@ -61,6 +61,15 @@ CBR 24 Mbps, QP 8-63, lp 1 unless stated. Timings are "Mac, not K2".
 - 8: lifts the base-layer exclusion when picture and reference are at min-qp. 9: bitstream unchanged, removes the variance.
 - Mac, 5 reps, SVT-encode CPU vs stock: typing -44%, blink -53%, scroll -13%, video -18%, whole -18%. Upstream: with the others.
 
+## 10. Native frame skip gates (tools only; no library change)
+- Reported regression "no hint changes behaviour under native skip" was not in the library: with no hint, all-changed or
+  truthful-without-flag the library's packets, pts, key flags and bitstream equal stock under native skip (limits 1, 2).
+  Cause: the host enables native skip only if `linked.strip_prefix('v') == Some(SVT_PIN)`; a fork built from a git tree reports
+  "v4.3.1-g<sha>", so the host never set max_allowed_consecutive_frames_skips and its fixture saw 0 skips. A tree without .git
+  (git archive) reports "v4.3.1" and the host test passes. Contract: the hint is relative to the previous SEND, dropped or not;
+  svt_aom_ub_commit marks a dropped picture's changes into every other buffer and restarts the run lengths after it.
+- Gate: tools/unchanged_blocks_harness/run_native_skip.py (permanent), mutation (dropped-picture handling removed) gives 490-1120 violations.
+
 ## 3. tools: gate harness for the unchanged-blocks hint
 - What: tools/unchanged_blocks_harness (C driver + Python gates). Not in the library build.
 - Byte-identical: n/a. Upstream: ours-only (test tooling).
