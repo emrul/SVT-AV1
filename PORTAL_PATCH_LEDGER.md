@@ -64,3 +64,16 @@ CBR 24 Mbps, QP 8-63, lp 1 unless stated. Timings are "Mac, not K2".
 ## 3. tools: gate harness for the unchanged-blocks hint
 - What: tools/unchanged_blocks_harness (C driver + Python gates). Not in the library build.
 - Byte-identical: n/a. Upstream: ours-only (test tooling).
+
+## Upstream behaviour kept, not patched: 4.3.1 key-frame recodes (upstream 9675661e)
+- What: upstream 9675661e ("rtc: keep the MD rate estimate on for key frames") turns rate_est_level on for every
+  key frame, which arms the RTC CBR recode against max_intra_bitrate_pct. Portal sets 600 (host/src/encode_av1.rs).
+- Measured (K2 offline replay of the 8 Nov mix, 11 Dec 2026, artifacts/.../phase2/keyframe-recode-20261211/RESULT.md):
+  startup, blink and scroll keys recode on every worker; 20-process key CPU 137/146/161 ms stock 4.3.1 vs 75/80/92
+  reverted (= 4.3.0). Reverted keys are 3.0/3.8/11.7% larger, QP 8 instead of 9/10/12. Typing and video keys do not
+  recode.
+- Decision (Emrul, 11 Dec 2026): keep upstream behaviour for now. Smaller keys protect the link at recovery time;
+  the extra CPU arrives only with keys.
+- Revisit if: constrained-link results (key burst size, post-key stalls, recovery time) or key frequency change
+  the trade. Options then: raise Portal's max_intra_bitrate_pct (host setting, no fork change), or revert 9675661e
+  here (diverges from upstream; last resort).
