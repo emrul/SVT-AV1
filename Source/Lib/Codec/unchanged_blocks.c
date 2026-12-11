@@ -188,7 +188,7 @@ bool svt_aom_b64_is_complete(const PictureParentControlSet* ppcs, uint32_t org_x
 bool svt_aom_area_repeats_reference(const PictureParentControlSet* ppcs, uint32_t org_x, uint32_t org_y,
                                     uint32_t width, uint32_t height) {
     if (!ppcs->unchanged_valid || !ppcs->unchanged_allow_repeat || !ppcs->is_not_scaled ||
-        ppcs->slice_type == I_SLICE || ppcs->ref_list0_count_try == 0 || ppcs->temporal_layer_index == 0) {
+        ppcs->slice_type == I_SLICE || ppcs->ref_list0_count_try == 0) {
         return false;
     }
     // The part of the area inside the picture the hint describes (the motion-estimation block of an edge

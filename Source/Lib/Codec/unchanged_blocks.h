@@ -72,7 +72,7 @@ bool svt_aom_ub_copy_runs(const UnchangedBlocksState* st, const UbPicture* pic, 
 // Whether the part inside the picture of the width x height luma area at (org_x, org_y) can be coded as a repeat
 // of its first list-0 reference: the caller allowed it, and every 16x16 block the area touches has been marked
 // unchanged in every picture since that reference (a block's run length reaches back at least as far as the
-// reference is). Never true for a base-layer picture (see enc_dec_process.c, sb_repeats_reference()). Motion
+// reference is). Motion
 // estimation asks it of the (picture-clipped) block it works on; edge superblocks qualify.
 struct PictureParentControlSet;
 bool svt_aom_area_repeats_reference(const struct PictureParentControlSet* ppcs, uint32_t org_x, uint32_t org_y,

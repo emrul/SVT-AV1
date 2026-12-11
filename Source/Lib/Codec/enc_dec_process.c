@@ -2207,16 +2207,24 @@ static void lpd1_detector_post_pd0(PictureControlSet* pcs, ModeDecisionContext* 
 }
 
 // Whether the superblock is one the caller certified identical to its reference and light PD1 is to code as a repeat
-// of it. Left to the regular path: whatever light PD1 would not have coded anyway (the regular PD1 path), every
-// superblock of a base-layer picture, and any superblock coded at a finer quantizer than the picture's. A
-// still picture is refined by the rate control through its base-layer pictures (at a lower quantizer, and by cyclic
-// refresh of a band of superblocks in each); a repeat would hold the picture at the reference's quality, and the
-// refinement would only resume when a picture coded whole overshoots the budget.
+// of it. Left to the regular path: whatever light PD1 would not have coded anyway (the regular PD1 path), any
+// superblock coded at a finer quantizer than the picture's, and the superblocks of a base-layer picture unless that
+// picture and its reference are both at the lowest quantizer the rate control allows. A still picture is refined by
+// the rate control through its base-layer pictures (at a lower quantizer, and by cyclic refresh of a band of
+// superblocks in each); a repeat would hold the picture at the reference's quality, and the refinement would only
+// resume when a picture coded whole overshoots the budget. At the quantizer floor there is nothing left to refine.
 static bool sb_repeats_reference(SequenceControlSet* scs, PictureControlSet* pcs, ModeDecisionContext* md_ctx) {
     if (!pcs->ppcs->unchanged_valid) {
         return false;
     }
     const PictureParentControlSet* ppcs = pcs->ppcs;
+    if (ppcs->temporal_layer_index == 0) {
+        const uint8_t floor_q = quantizer_to_qindex[scs->static_config.min_qp_allowed];
+        const EbReferenceObject* ref = (const EbReferenceObject*)pcs->ref_pic_ptr_array[REF_LIST_0][0]->object_ptr;
+        if (ppcs->frm_hdr.quantization_params.base_q_idx > floor_q || ref->base_q_idx > floor_q) {
+            return false;
+        }
+    }
     return svt_aom_b64_is_complete(ppcs, md_ctx->sb_origin_x, md_ctx->sb_origin_y) &&
         svt_aom_area_repeats_reference(ppcs, md_ctx->sb_origin_x, md_ctx->sb_origin_y, 64, 64) &&
         md_ctx->lpd1_ctrls.pd1_level > REGULAR_PD1 && scs->super_block_size == 64 && md_ctx->max_block_size == 64 &&
