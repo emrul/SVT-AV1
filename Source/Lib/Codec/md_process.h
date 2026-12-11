@@ -1289,6 +1289,9 @@ typedef struct ModeDecisionContext {
     // regular PD1 classifier uses the number of non-zero coefficient(s)). 3: Skip pd0 if block size
     // is equal to or greater than 32x32
     Lpd1Ctrls lpd1_ctrls;
+    // The caller certified this (complete 64x64) superblock identical to its first list-0 reference: light PD1 codes
+    // it as one 64x64 GLOBALMV skip, without searching candidates or partitions and without a transform
+    bool repeats_reference_sb;
     // Limits minimum LDP1 level that can the detector can act on. This is meant to set a minimum LPD1
     // level that will be used (unless the set level is more conservative than pd1_lvl_refinement.
     // 0: off

@@ -28,6 +28,7 @@ typedef struct InputCommand {
     uint8_t* unchanged_runs;
     uint32_t unchanged_runs_cap;
     uint32_t unchanged_blocks_w, unchanged_blocks_h;
+    uint32_t unchanged_width, unchanged_height; // luma size
     bool     unchanged_valid; // unchanged_runs describes this picture
     bool     unchanged_allow_repeat; // caller allows coding unchanged superblocks as a repeat
 } InputCommand;

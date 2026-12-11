@@ -43,6 +43,7 @@ typedef struct UnchangedBlocksState {
 typedef struct UbPicture {
     const uint8_t* map; // caller's map, NULL if the picture is to be handled without one
     uint32_t       blocks_w, blocks_h;
+    uint32_t       width, height; // luma size of the picture the map describes
     bool           allow_repeat;
 } UbPicture;
 
@@ -67,5 +68,13 @@ void svt_aom_ub_commit(UnchangedBlocksState* st, const UbPicture* pic, const voi
 
 // Copy the run lengths of the latest picture (valid after commit with a map) to `dst`.
 bool svt_aom_ub_copy_runs(const UnchangedBlocksState* st, const UbPicture* pic, uint8_t* dst, uint32_t dst_cap);
+
+// Whether the complete 64x64 superblock at luma position (org_x, org_y) of the picture can be coded as a repeat of
+// its first list-0 reference: the caller allowed it, and every one of the superblock's 16x16 blocks has been marked
+// unchanged in every picture since that reference (a block's run length reaches back at least as far as the
+// reference is). A superblock cut by the picture edge never is, nor is one of a base-layer picture (see
+// enc_dec_process.c, sb_repeats_reference()).
+struct PictureParentControlSet;
+bool svt_aom_b64_repeats_reference(const struct PictureParentControlSet* ppcs, uint32_t org_x, uint32_t org_y);
 
 #endif

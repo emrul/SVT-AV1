@@ -1114,6 +1114,7 @@ typedef struct PictureParentControlSet {
     uint8_t*           unchanged_runs;
     uint32_t           unchanged_runs_cap;
     uint32_t           unchanged_blocks_w, unchanged_blocks_h;
+    uint32_t           unchanged_width, unchanged_height; // luma size the hint describes
     bool               unchanged_valid; // unchanged_runs describes this picture
     bool               unchanged_allow_repeat; // the caller allows unchanged superblocks to be coded as a repeat
     TfControls         tf_ctrls;

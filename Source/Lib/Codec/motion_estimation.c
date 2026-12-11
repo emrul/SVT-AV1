@@ -29,6 +29,7 @@
 #include "svt_log.h"
 #include "resize.h"
 #include "enc_mode_config.h"
+#include "unchanged_blocks.h"
 
 /********************************************
  * Constants
@@ -2915,14 +2916,17 @@ static INLINE void init_me_hme_data(MeContext* me_ctx) {
 // below me_ctx->me_static_b64_th, populate the minimal set of outputs that
 // downstream consumers (construct_me_candidate_array*, compute_distortion)
 // need and return true so the caller can skip init/HME/integer ME.
-static bool me_static_b64_bypass(MeContext* me_ctx, uint32_t l0r0_raw) {
+// `repeats_ref`: the caller has certified the block identical to list0/ref0 (see svt_aom_b64_repeats_reference()),
+// so the bypass is taken whatever the SAD, which is then not measured and is zero.
+static bool me_static_b64_bypass(MeContext* me_ctx, uint32_t l0r0_raw, bool repeats_ref) {
     if (!me_ctx->me_static_b64_th) {
         return false;
     }
 
     // The bypass decision uses the list0/ref0 zero-motion SAD: if the block is static against the
     // primary reference, skip the full ME pipeline (HME + integer search).
-    if ((uint64_t)l0r0_raw * 64 * 64 >= (uint64_t)me_ctx->me_static_b64_th * me_ctx->b64_width * me_ctx->b64_height) {
+    if (!repeats_ref &&
+        (uint64_t)l0r0_raw * 64 * 64 >= (uint64_t)me_ctx->me_static_b64_th * me_ctx->b64_width * me_ctx->b64_height) {
         return false;
     }
 
@@ -2999,7 +3003,10 @@ EbErrorType svt_aom_motion_estimation_b64(
     // (observed as a SIGSEGV in svt_av1_convolve_2d_copy_sr_neon on edge SBs at >=1080p RTC).
     init_me_hme_data(me_ctx);
     // The list0/ref0 zero-MV SAD is used by both the static-block bypass and the HME zz SAD init.
-    const uint32_t l0r0_zz_sad = me_ctx->me_static_b64_th || me_ctx->me_early_exit_th || me_ctx->me_safe_limit_zz_th
+    const bool repeats_ref = me_ctx->me_type != ME_MCTF && me_ctx->me_static_b64_th &&
+        svt_aom_b64_repeats_reference(pcs, b64_origin_x, b64_origin_y);
+    const uint32_t l0r0_zz_sad = !repeats_ref &&
+            (me_ctx->me_static_b64_th || me_ctx->me_early_exit_th || me_ctx->me_safe_limit_zz_th)
         ? get_zz_sad(me_ctx->me_ds_ref_array[0][0].picture_ptr,
                      me_ctx,
                      b64_origin_x,
@@ -3007,7 +3014,7 @@ EbErrorType svt_aom_motion_estimation_b64(
                      me_ctx->b64_width,
                      me_ctx->b64_height)
         : 0;
-    if (!me_static_b64_bypass(me_ctx, l0r0_zz_sad)) {
+    if (!me_static_b64_bypass(me_ctx, l0r0_zz_sad, repeats_ref)) {
         // HME: Perform Hierarchical Motion Estimation for all reference frames for the current 64x64 block.
         hme_b64(pcs, b64_origin_x, b64_origin_y, me_ctx, input_ptr, l0r0_zz_sad);
 

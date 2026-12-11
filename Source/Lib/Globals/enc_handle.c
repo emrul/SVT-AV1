@@ -5988,6 +5988,8 @@ EB_API EbErrorType svt_av1_enc_send_picture(EbComponentType* svt_enc_component, 
         svt_aom_ub_copy_runs(ub, &ub_pic, input_cmd_obj->unchanged_runs, input_cmd_obj->unchanged_runs_cap);
     input_cmd_obj->unchanged_blocks_w     = ub_pic.blocks_w;
     input_cmd_obj->unchanged_blocks_h     = ub_pic.blocks_h;
+    input_cmd_obj->unchanged_width        = ub_pic.width;
+    input_cmd_obj->unchanged_height       = ub_pic.height;
     input_cmd_obj->unchanged_allow_repeat = ub_pic.allow_repeat;
     // Only now is EOS actually in the pipeline; recording it earlier would make
     // deinit drain for a packet that was never going to be produced.

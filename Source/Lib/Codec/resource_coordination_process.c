@@ -1305,6 +1305,8 @@ EbErrorType svt_aom_resource_coordination_kernel_iter(void* context) {
         if (loop_index == 0 && input_cmd_obj->unchanged_valid && input_cmd_obj->unchanged_runs_cap <= pcs->unchanged_runs_cap) {
             pcs->unchanged_blocks_w = input_cmd_obj->unchanged_blocks_w;
             pcs->unchanged_blocks_h = input_cmd_obj->unchanged_blocks_h;
+            pcs->unchanged_width    = input_cmd_obj->unchanged_width;
+            pcs->unchanged_height   = input_cmd_obj->unchanged_height;
             memcpy(pcs->unchanged_runs,
                    input_cmd_obj->unchanged_runs,
                    (size_t)pcs->unchanged_blocks_w * pcs->unchanged_blocks_h);

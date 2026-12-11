@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "unchanged_blocks.h"
+#include "pcs.h"
 
 void svt_aom_ub_free(UnchangedBlocksState* st) {
     if (!st) {
@@ -28,6 +29,8 @@ bool svt_aom_ub_get_picture(const EbBufferHeaderType* hdr, uint32_t luma_width, 
         return false;
     }
     pic->map          = hdr->unchanged_blocks;
+    pic->width        = luma_width;
+    pic->height       = luma_height;
     pic->blocks_w     = (luma_width + UB_BLOCK_SIZE - 1) / UB_BLOCK_SIZE;
     pic->blocks_h     = (luma_height + UB_BLOCK_SIZE - 1) / UB_BLOCK_SIZE;
     pic->allow_repeat = (hdr->unchanged_blocks_flags & EB_UNCHANGED_BLOCKS_ALLOW_REPEAT_CODING) != 0;
@@ -144,10 +147,9 @@ void svt_aom_ub_commit(UnchangedBlocksState* st, const UbPicture* pic, const voi
         r->valid    = true;
     }
 
-    // 2. Run lengths. A picture without a map, a first picture, a change of grid, and a picture whose
-    //    predecessor was dropped (so is not what the encoder predicts from) all start from zero.
-    const bool continues = pic->map && st->runs && st->blocks_w == pic->blocks_w && st->blocks_h == pic->blocks_h &&
-        !st->prev_skipped;
+    // 2. Run lengths: how many pictures in a row, this one included, a block has been marked unchanged. Counting
+    //    starts again where a picture has no hint, and where the previous picture was dropped before encoding
+    //    (the hint describes a picture the encoder never predicts from).
     if (pic->map && st->runs_cap < n) {
         uint8_t* r = (uint8_t*)realloc(st->runs, n);
         if (r) {
@@ -155,18 +157,17 @@ void svt_aom_ub_commit(UnchangedBlocksState* st, const UbPicture* pic, const voi
             st->runs_cap = n;
         }
     }
-    if (st->runs_cap >= n && n) {
+    if (pic->map && st->runs_cap >= n) {
+        const bool same_grid = st->blocks_w == pic->blocks_w && st->blocks_h == pic->blocks_h;
         for (uint32_t b = 0; b < n; b++) {
-            st->runs[b] = (continues && pic->map[b]) ? (uint8_t)(st->runs[b] < 255 ? st->runs[b] + 1 : 255) : 0;
+            const uint32_t prev = same_grid ? st->runs[b] : 0;
+            st->runs[b] = (pic->map[b] && !st->prev_skipped) ? (uint8_t)(prev < 255 ? prev + 1 : 255) : 0;
         }
         st->blocks_w = pic->blocks_w;
         st->blocks_h = pic->blocks_h;
     } else {
-        // no map (or no memory): forget all runs
+        // no hint (or no memory): forget all runs
         st->blocks_w = st->blocks_h = 0;
-        if (st->runs_cap) {
-            memset(st->runs, 0, st->runs_cap);
-        }
     }
     st->prev_skipped = dropped;
 }
@@ -177,5 +178,35 @@ bool svt_aom_ub_copy_runs(const UnchangedBlocksState* st, const UbPicture* pic, 
         return false;
     }
     memcpy(dst, st->runs, n);
+    return true;
+}
+
+bool svt_aom_b64_repeats_reference(const PictureParentControlSet* ppcs, uint32_t org_x, uint32_t org_y) {
+    if (!ppcs->unchanged_valid || !ppcs->unchanged_allow_repeat || !ppcs->is_not_scaled ||
+        ppcs->slice_type == I_SLICE || ppcs->ref_list0_count_try == 0 || ppcs->temporal_layer_index == 0) {
+        return false;
+    }
+    // Only complete superblocks: the format has no 64x64 block for one the picture edge cuts
+    if (org_x + 64 > ppcs->unchanged_width || org_y + 64 > ppcs->unchanged_height) {
+        return false;
+    }
+    // How many pictures back the reference is. The caller's hint says "same as the picture before", so a block
+    // may repeat the reference only if it was marked unchanged in each of the pictures in between.
+    const uint64_t ref_poc = ppcs->ref_pic_poc_array[REF_LIST_0][0];
+    if (ppcs->picture_number <= ref_poc || ppcs->picture_number - ref_poc > 255) {
+        return false;
+    }
+    const uint32_t dist = (uint32_t)(ppcs->picture_number - ref_poc);
+    const uint32_t bx0 = org_x / UB_BLOCK_SIZE, by0 = org_y / UB_BLOCK_SIZE;
+    if (bx0 + 4 > ppcs->unchanged_blocks_w || by0 + 4 > ppcs->unchanged_blocks_h) {
+        return false;
+    }
+    for (uint32_t by = by0; by < by0 + 4; by++) {
+        for (uint32_t bx = bx0; bx < bx0 + 4; bx++) {
+            if (ppcs->unchanged_runs[by * ppcs->unchanged_blocks_w + bx] < dist) {
+                return false;
+            }
+        }
+    }
     return true;
 }

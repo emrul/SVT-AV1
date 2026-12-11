@@ -2635,6 +2635,43 @@ static void inject_new_candidates(PictureControlSet* pcs, ModeDecisionContext* c
     (*candidate_total_cnt) = cand_total_cnt;
 }
 
+// Fill a single-reference GLOBALMV candidate for reference `rf` at the current block
+static void fill_global_candidate(PictureControlSet* pcs, ModeDecisionContext* ctx, ModeDecisionCandidate* cand,
+                                  MvReferenceFrame rf) {
+    const uint32_t            mi_row    = ctx->blk_org_y >> MI_SIZE_LOG2;
+    const uint32_t            mi_col    = ctx->blk_org_x >> MI_SIZE_LOG2;
+    WarpedMotionParams* const gm_params = &pcs->ppcs->global_motion[rf];
+    const Mv                  to_inj_mv = svt_aom_gm_get_motion_vector_enc(
+        gm_params, pcs->ppcs->frm_hdr.allow_high_precision_mv, ctx->blk_geom->bsize, mi_col, mi_row, 0 /* force_integer_mv */);
+
+    cand->block_mi.mode               = GLOBALMV;
+    cand->block_mi.motion_mode        = SIMPLE_TRANSLATION;
+    cand->block_mi.is_interintra_used = 0;
+    cand->wm_params_l0                = *gm_params;
+    cand->wm_params_l1                = *gm_params;
+    cand->block_mi.use_intrabc        = 0;
+    cand->skip_mode_allowed           = false;
+    cand->block_mi.mv[0].as_int       = to_inj_mv.as_int;
+    cand->drl_index                   = 0;
+    cand->block_mi.ref_frame[0]       = rf;
+    cand->block_mi.ref_frame[1]       = NONE_FRAME;
+    cand->block_mi.num_proj_ref       = ctx->wm_sample_info[rf].num;
+}
+
+// The one candidate of a superblock the caller certified identical to its reference: GLOBALMV from the first
+// list-0 reference (zero motion for the identity global motion the caller of this requires)
+static void inject_repeat_reference_candidate(PictureControlSet* pcs, ModeDecisionContext* ctx,
+                                              uint32_t* candidate_total_cnt) {
+    const MvReferenceFrame rf = svt_get_ref_frame_type(REF_LIST_0, 0);
+    if (!svt_aom_is_valid_unipred_ref(ctx, GLOBAL_GROUP, get_list_idx(rf), get_ref_frame_idx(rf))) {
+        return; // no candidate: the zero-MV backup candidate is injected instead
+    }
+    fill_global_candidate(pcs, ctx, &ctx->fast_cand_array[*candidate_total_cnt], rf);
+    uint32_t cand_total_cnt = *candidate_total_cnt;
+    INC_MD_CAND_CNT(cand_total_cnt, pcs->ppcs->max_can_count);
+    *candidate_total_cnt = cand_total_cnt;
+}
+
 static void inject_global_candidates(PictureControlSet* pcs, ModeDecisionContext* ctx, uint32_t* candidate_total_cnt,
                                      const bool allow_bipred) {
     ModeDecisionCandidate* cand_array     = ctx->fast_cand_array;
@@ -2661,27 +2698,15 @@ static void inject_global_candidates(PictureControlSet* pcs, ModeDecisionContext
             if (pcs->ppcs->gm_ctrls.skip_identity && gm_params->wmtype == IDENTITY) {
                 continue;
             }
-            Mv to_inj_mv = svt_aom_gm_get_motion_vector_enc(gm_params,
-                                                            pcs->ppcs->frm_hdr.allow_high_precision_mv,
-                                                            ctx->blk_geom->bsize,
-                                                            mi_col,
-                                                            mi_row,
-                                                            0 /* force_integer_mv */);
+            const Mv to_inj_mv = svt_aom_gm_get_motion_vector_enc(gm_params,
+                                                                  pcs->ppcs->frm_hdr.allow_high_precision_mv,
+                                                                  ctx->blk_geom->bsize,
+                                                                  mi_col,
+                                                                  mi_row,
+                                                                  0 /* force_integer_mv */);
 
             assert(list_idx == 0 || list_idx == 1);
-            ModeDecisionCandidate* cand       = &cand_array[cand_total_cnt];
-            cand->block_mi.mode               = GLOBALMV;
-            cand->block_mi.motion_mode        = SIMPLE_TRANSLATION;
-            cand->block_mi.is_interintra_used = 0;
-            cand->wm_params_l0                = *gm_params;
-            cand->wm_params_l1                = *gm_params;
-            cand->block_mi.use_intrabc        = 0;
-            cand->skip_mode_allowed           = false;
-            cand->block_mi.mv[0].as_int       = to_inj_mv.as_int;
-            cand->drl_index                   = 0;
-            cand->block_mi.ref_frame[0]       = rf[0];
-            cand->block_mi.ref_frame[1]       = rf[1];
-            cand->block_mi.num_proj_ref       = ctx->wm_sample_info[frame_type].num;
+            fill_global_candidate(pcs, ctx, &cand_array[cand_total_cnt], frame_type);
             INC_MD_CAND_CNT(cand_total_cnt, pcs->ppcs->max_can_count);
 
             const bool enable_ii   = true;
@@ -2885,6 +2910,11 @@ static void inject_inter_candidates_light_pd1(PictureControlSet* pcs, ModeDecisi
         ctx->blk_ptr->overlappable_neighbors = 0;
     }
     svt_aom_init_wm_samples(pcs, ctx);
+    if (ctx->repeats_reference_sb) {
+        // The block is the reference's: nothing to search
+        inject_repeat_reference_candidate(pcs, ctx, cand_total_cnt);
+        return;
+    }
     // Inject MVP candidates
     if (ctx->new_nearest_injection &&
         !(ctx->is_intra_bordered && ctx->cand_reduction_ctrls.use_neighbouring_mode_ctrls.enabled)) {
@@ -3672,7 +3702,7 @@ void generate_md_stage_0_cand_light_pd1(ModeDecisionContext* ctx, uint32_t* cand
     }
     //----------------------
     // Intra
-    if (ctx->intra_ctrls.enable_intra && ctx->blk_geom->sq_size < 128) {
+    if (ctx->intra_ctrls.enable_intra && ctx->blk_geom->sq_size < 128 && !ctx->repeats_reference_sb) {
         uint8_t dc_cand_only_flag = ctx->intra_ctrls.intra_mode_end == DC_PRED || is_dc_only_safe(pcs, ctx);
         if (ctx->cand_reduction_ctrls.cand_elimination_ctrls.enabled && !dc_cand_only_flag &&
             ctx->md_me_dist != (uint32_t)~0) {

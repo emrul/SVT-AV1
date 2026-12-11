@@ -6761,8 +6761,9 @@ static void full_loop_core_light_pd1(PictureControlSet* pcs, ModeDecisionContext
     uint64_t               y_coeff_bits;
     uint64_t               cb_coeff_bits;
     uint64_t               cr_coeff_bits;
-    cand->block_mi.skip_mode   = false;
-    bool          perform_tx   = lpd1_should_perform_tx(pcs, ctx, cand_bf, cand);
+    cand->block_mi.skip_mode = false;
+    // A block the caller certified identical to its reference has nothing to transform, luma or chroma
+    bool          perform_tx   = !ctx->repeats_reference_sb && lpd1_should_perform_tx(pcs, ctx, cand_bf, cand);
     const uint8_t recon_needed = svt_aom_do_md_recon(pcs->ppcs, ctx);
 
     // If need 10bit prediction, perform luma compensation before TX
@@ -6798,7 +6799,8 @@ static void full_loop_core_light_pd1(PictureControlSet* pcs, ModeDecisionContext
     cand_bf->cnt_nz_coeff    = cand_bf->eob.y[0];
     // Skip-prediction (luma-only RD). See lpd1_blk_skip_luma_rd().
     // Inputs (prediction-SSD + residual-SSD) are produced by perform_dct_dct_tx_light_pd1 above.
-    uint8_t perform_chroma = cand_bf->block_has_coeff || !(ctx->lpd1_tx_ctrls.zero_y_coeff_exit);
+    uint8_t perform_chroma = !ctx->repeats_reference_sb &&
+        (cand_bf->block_has_coeff || !(ctx->lpd1_tx_ctrls.zero_y_coeff_exit));
     if (ctx->lpd1_blk_skip_luma_rd_pct && perform_tx && cand_bf->block_has_coeff &&
         is_inter_mode(cand->block_mi.mode)) {
         if (lpd1_blk_skip_luma_rd(ctx, cand_bf, y_coeff_bits, y_full_distortion[DIST_SSD])) {
@@ -6810,7 +6812,7 @@ static void full_loop_core_light_pd1(PictureControlSet* pcs, ModeDecisionContext
 
     // If going to skip chroma TX, detect if block is complex in chroma, and if so, force chroma to be performed.
     if (!perform_chroma) {
-        if (ctx->lpd1_tx_ctrls.chroma_detector_level) {
+        if (ctx->lpd1_tx_ctrls.chroma_detector_level && !ctx->repeats_reference_sb) {
             chroma_component = chroma_complexity_check(pcs, ctx, cand, input_pic, loc);
 
             if (ctx->lpd1_tx_ctrls.chroma_detector_level <= 3) {
@@ -9233,7 +9235,7 @@ static void md_encode_block_light_pd1(PictureControlSet* pcs, ModeDecisionContex
     //mvp array is not constructed in LPD1. reset to zero.
     memset(ctx->mvp_count, 0, sizeof(ctx->mvp_count));
     // Read and (if needed) perform 1/8 Pel ME MVs refinement
-    if (pcs->slice_type != I_SLICE) {
+    if (pcs->slice_type != I_SLICE && !ctx->repeats_reference_sb) {
         read_refine_me_mvs_light_pd1(pcs, input_pic, ctx);
     }
     generate_md_stage_0_cand_light_pd1(ctx, &fast_candidate_total_count, pcs);

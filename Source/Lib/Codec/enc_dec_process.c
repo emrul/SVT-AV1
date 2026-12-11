@@ -29,6 +29,7 @@
 #include "resize.h"
 #include "enc_mode_config.h"
 #include "rc_process.h"
+#include "unchanged_blocks.h"
 
 #include "pack_unpack_c.h"
 #include "deblocking_filter.h"
@@ -2205,6 +2206,25 @@ static void lpd1_detector_post_pd0(PictureControlSet* pcs, ModeDecisionContext* 
     }
 }
 
+// Whether the superblock is one the caller certified identical to its reference and light PD1 is to code as a repeat
+// of it. Left to the regular path: whatever light PD1 would not have coded anyway (the regular PD1 path), every
+// superblock of a base-layer picture, and any superblock coded at a finer quantizer than the picture's. A
+// still picture is refined by the rate control through its base-layer pictures (at a lower quantizer, and by cyclic
+// refresh of a band of superblocks in each); a repeat would hold the picture at the reference's quality, and the
+// refinement would only resume when a picture coded whole overshoots the budget.
+static bool sb_repeats_reference(SequenceControlSet* scs, PictureControlSet* pcs, ModeDecisionContext* md_ctx) {
+    if (!pcs->ppcs->unchanged_valid) {
+        return false;
+    }
+    const PictureParentControlSet* ppcs = pcs->ppcs;
+    return svt_aom_b64_repeats_reference(ppcs, md_ctx->sb_origin_x, md_ctx->sb_origin_y) &&
+        md_ctx->lpd1_ctrls.pd1_level > REGULAR_PD1 && scs->super_block_size == 64 && md_ctx->max_block_size == 64 &&
+        md_ctx->disallow_4x4 && scs->static_config.encoder_bit_depth == EB_EIGHT_BIT &&
+        !SVT_EFFECTIVE_HBD_MD(md_ctx->hbd_md) && ppcs->frm_hdr.frame_type == INTER_FRAME &&
+        ppcs->global_motion[LAST_FRAME].wmtype == IDENTITY && !ppcs->frm_hdr.allow_warped_motion &&
+        md_ctx->sb_ptr->qindex >= ppcs->frm_hdr.quantization_params.base_q_idx;
+}
+
 /* Light-PD1 classifier used when cost/coeff info is unavailable.  If PD0 is skipped, or the trasnsform is
 not performed, this detector is used (else lpd1_detector_post_pd0() is used). */
 static void lpd1_detector_skip_pd0(PictureControlSet* pcs, ModeDecisionContext* md_ctx, uint32_t pic_width_in_sb) {
@@ -2924,6 +2944,12 @@ EbErrorType svt_aom_mode_decision_kernel_iter(void* context) {
                         svt_aom_get_me_qindex(pcs, sb_ptr, scs->seq_header.sb_size == BLOCK_128X128));
                     // signals set once per SB (i.e. not per PD)
                     svt_aom_sig_deriv_enc_dec_common(scs, pcs, ed_ctx->md_ctx);
+                    md_ctx->repeats_reference_sb = sb_repeats_reference(scs, pcs, md_ctx);
+                    if (md_ctx->repeats_reference_sb) {
+                        // one 64x64 block: no depth search, so no PD0 either
+                        md_ctx->depth_removal_ctrls.enabled              = 1;
+                        md_ctx->depth_removal_ctrls.disallow_below_64x64 = 1;
+                    }
 
                     if (SVT_EFFECTIVE_PALETTE(pcs->ppcs->palette_level)) {
                         rtime_alloc_palette_search_buffers(md_ctx);
@@ -3020,7 +3046,7 @@ EbErrorType svt_aom_mode_decision_kernel_iter(void* context) {
                     ed_ctx->md_ctx->pd_pass = PD_PASS_1;
                     // This classifier is used for the case PD0 is bypassed and for pd0_level 2
                     // where the cnt_nz_coeff is not derived @ PD0
-                    if (skip_pd_pass_0 || md_ctx->pd0_ctrls.pd0_level == PD0_LVL_6) {
+                    if (!md_ctx->repeats_reference_sb && (skip_pd_pass_0 || md_ctx->pd0_ctrls.pd0_level == PD0_LVL_6)) {
                         lpd1_detector_skip_pd0(pcs, md_ctx, pic_width_in_sb);
                     }
 
