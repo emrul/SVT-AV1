@@ -86,3 +86,31 @@ CBR 24 Mbps, QP 8-63, lp 1 unless stated. Timings are "Mac, not K2".
 - Revisit if: constrained-link results (key burst size, post-key stalls, recovery time) or key frequency change
   the trade. Options then: raise Portal's max_intra_bitrate_pct (host setting, no fork change), or revert 9675661e
   here (diverges from upstream; last resort).
+
+## 11. 60891e65 Skip the luma transform and quantizer on provably all-zero residuals in light PD1
+- What: at the DCT_DCT light-PD1 site, after the residual kernel, an 8-bit block whose MDS0 full_dist
+  is zero and whose residual is confirmed all-zero (row-wise svt_aom_sum_squares_i16) skips the forward
+  transform and quantizer. The skip writes the exact eob==0 end state (both coefficient buffers,
+  rdoq_rate_qcoeff, eob) and falls into a shared "no luma coefficients" tail that the eob==0 early
+  return and the !perform_tx branch now use too (previously three copies). Gated on
+  coeff_rate_est_lvl (0 or >= 2), the same condition as the early return it copies. The scan is the
+  ground truth; the full_dist==0 test only shrinks the skip set, so exactness does not depend on
+  where full_dist came from.
+- Why: zero-residual blocks pay a full transform and quantizer for nothing. On the 8 Nov K2 mix,
+  9.5% of light-PD1 luma tx blocks are all-zero; 16.5% on the Wikipedia scroll.
+- Byte-identical: yes by construction (zero residual -> zero coefficients -> eob 0 under every
+  quantizer; zero maps to zero in every forward transform). Hash-equal to the pin on four K2
+  recordings at preset 11, at preset 8, multi-threaded (lp unset), and arm64 vs x86 (bit-exact
+  across ISAs). Audit builds (per-block eob witness at fixed qp 0-63, qindex 4-255 coverage) had
+  0 aborts.
+- Measured (K2 replay, Linbox, Dec 2026; artifacts/k2-chrome-decode-stalls-20261204/.../svt-census/
+  LEDGER.md entry 7): native cycles -1.1..-1.8%, wall ABBA -0.5..-1.1% on mix/scroll/videowin;
+  zero-cost oracle ceiling -2.0..-3.3% (the decision cost is a real share of the win). callgrind Ir
+  overstates the saving ~4x (its guest runs AVX2; native runs AVX-512).
+- Rebase note: the skip leaves ctx->tx_coeffs->y_buffer stale (the full path writes zeros). No live
+  reader today: the only readers that do not write first need tx_search_skip_flag and spatial SSE
+  off at MDS3, and nothing sets SSSE_OFF. Re-check on each SVT release for a preset that turns
+  spatial SSE off at MDS3.
+- Upstream: candidate. Bitstream-identical; review-shaped (static INLINE helper, shared tail, no
+  instrumentation). A stronger upstream form puts an SSE==0 test in lpd1_should_perform_tx() and
+  saves the residual kernel too; that is a separate change with its own proof.
