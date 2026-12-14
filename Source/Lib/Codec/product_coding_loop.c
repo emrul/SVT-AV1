@@ -5613,6 +5613,34 @@ static void perform_tx_partitioning(ModeDecisionCandidateBuffer* cand_bf, ModeDe
     }
 }
 
+// True when every sample of the w x h residual block is zero. Callers pass 8-bit
+// residuals (|v| <= 255); svt_aom_sum_squares_i16 is exact while |v| <= 16383 (the
+// SSE2 kernel sums 16 squares per 32-bit lane before widening).
+static INLINE bool residual_is_all_zero(const int16_t* r, uint32_t stride, uint32_t w, uint32_t h) {
+    for (uint32_t y = 0; y < h; y++, r += stride) {
+        if (svt_aom_sum_squares_i16(r, w)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The shared "no luma coefficients" state: what the eob==0 early return and the
+// !perform_tx branch already leave, and what the zero-residual skip must match.
+static INLINE void set_no_luma_coeff_state(ModeDecisionCandidateBuffer* cand_bf, uint64_t* dist_residual,
+                                           uint64_t* dist_prediction, uint64_t* y_coeff_bits) {
+    cand_bf->quant_dc.y[0] = 0;
+    cand_bf->y_has_coeff   = 0;
+    *dist_residual         = 0;
+    *dist_prediction       = 0;
+    *y_coeff_bits          = 6000;
+    cand_bf->cand->transform_type[0] = DCT_DCT;
+    // For Inter blocks, transform type of chroma follows luma transform type
+    if (is_inter_mode(cand_bf->cand->block_mi.mode)) {
+        cand_bf->cand->transform_type_uv = DCT_DCT;
+    }
+}
+
 /*
    DCT_DCT path for light PD1
 */
@@ -5641,6 +5669,27 @@ static void perform_dct_dct_tx_light_pd1(PictureControlSet* pcs, ModeDecisionCon
                             ctx->blk_geom->bwidth,
                             ctx->blk_geom->bheight);
     const TxSize tx_size   = tx_depth_to_tx_size[0][ctx->blk_geom->bsize];
+    // Zero-residual skip: an all-zero residual transforms to all-zero coefficients and
+    // quantizes to eob 0 under every quantizer, so the transform and quantizer below are
+    // pure cost. full_dist == 0 is a cheap pre-filter that only shrinks the skip set;
+    // residual_is_all_zero is the exact ground truth and does not depend on where
+    // full_dist came from. The skipped state is identical to the eob==0 early return
+    // below except for the two coefficient buffers and the rdoq rate pointer, which the
+    // real path writes inside the quantizer.
+    if (!SVT_EFFECTIVE_HBD_MD(ctx->hbd_md) &&
+        (ctx->rate_est_ctrls.coeff_rate_est_lvl >= 2 || ctx->rate_est_ctrls.coeff_rate_est_lvl == 0) &&
+        cand_bf->full_dist == 0 &&
+        residual_is_all_zero((const int16_t*)cand_bf->residual->y_buffer, cand_bf->residual->y_stride,
+                             ctx->blk_geom->bwidth, ctx->blk_geom->bheight)) {
+        const int32_t max_eob = av1_get_max_eob(tx_size);
+        memset(cand_bf->quant->y_buffer, 0, max_eob * sizeof(int32_t));
+        memset(cand_bf->rec_coeff->y_buffer, 0, max_eob * sizeof(int32_t));
+        ctx->rdoq_rate_qcoeff = NULL;
+        cand_bf->eob.y[0]     = 0;
+        set_no_luma_coeff_state(cand_bf, &y_full_distortion[DIST_CALC_RESIDUAL],
+                                &y_full_distortion[DIST_CALC_PREDICTION], y_coeff_bits);
+        return;
+    }
     const int    txbwidth  = tx_size_wide[tx_size];
     const int    txbheight = tx_size_high[tx_size];
     assert(tx_size < TX_SIZES_ALL);
@@ -5682,16 +5731,8 @@ static void perform_dct_dct_tx_light_pd1(PictureControlSet* pcs, ModeDecisionCon
         false);
     if (cand_bf->eob.y[0] == 0 &&
         (ctx->rate_est_ctrls.coeff_rate_est_lvl >= 2 || ctx->rate_est_ctrls.coeff_rate_est_lvl == 0)) {
-        cand_bf->quant_dc.y[0]                  = 0;
-        cand_bf->y_has_coeff                    = 0;
-        y_full_distortion[DIST_CALC_RESIDUAL]   = 0;
-        y_full_distortion[DIST_CALC_PREDICTION] = 0;
-        *y_coeff_bits                           = 6000;
-        cand_bf->cand->transform_type[0]        = DCT_DCT;
-        // For Inter blocks, transform type of chroma follows luma transfrom type
-        if (is_inter_mode(cand_bf->cand->block_mi.mode)) {
-            cand_bf->cand->transform_type_uv = DCT_DCT;
-        }
+        set_no_luma_coeff_state(cand_bf, &y_full_distortion[DIST_CALC_RESIDUAL],
+                                &y_full_distortion[DIST_CALC_PREDICTION], y_coeff_bits);
         return;
     }
     // LUMA DISTORTION
@@ -6785,17 +6826,9 @@ static void full_loop_core_light_pd1(PictureControlSet* pcs, ModeDecisionContext
     if (perform_tx) {
         perform_dct_dct_tx_light_pd1(pcs, ctx, cand_bf, loc, &y_coeff_bits, y_full_distortion[DIST_SSD]);
     } else {
-        cand_bf->eob.y[0]                                 = 0;
-        cand_bf->quant_dc.y[0]                            = 0;
-        cand_bf->y_has_coeff                              = 0;
-        y_full_distortion[DIST_SSD][DIST_CALC_RESIDUAL]   = 0;
-        y_full_distortion[DIST_SSD][DIST_CALC_PREDICTION] = 0;
-        y_coeff_bits                                      = 6000;
-        cand_bf->cand->transform_type[0]                  = DCT_DCT;
-        // For Inter blocks, transform type of chroma follows luma transfrom type
-        if (is_inter_mode(cand_bf->cand->block_mi.mode)) {
-            cand_bf->cand->transform_type_uv = DCT_DCT;
-        }
+        cand_bf->eob.y[0] = 0;
+        set_no_luma_coeff_state(cand_bf, &y_full_distortion[DIST_SSD][DIST_CALC_RESIDUAL],
+                                &y_full_distortion[DIST_SSD][DIST_CALC_PREDICTION], &y_coeff_bits);
     }
 
     // Update coeff info based on luma TX so that chroma can take advantage of most accurate info
